@@ -1,0 +1,10 @@
+langchain-openai
+langchain-community
+langchain-text-splitters
+chromadb
+docx2txt
+langchain-ollama
+fastapi
+markdown
+PyPDF2
+python-docx
