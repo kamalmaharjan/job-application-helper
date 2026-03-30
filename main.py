@@ -33,7 +33,34 @@ def process_application(payload):
     prompt = embedding.ask(query)
 
     ai_client = AIClient(model_name="llama3.2", system_prompt=system_prompt)
-    response = ai_client.ask(prompt)
+
+    # Helper: try asking with progressively smaller retrieval sizes and/or
+    # truncated chunk content when the model rejects the prompt for being too long.
+    def ask_with_retries(embedding_obj, client, query, top_k_options=(3, 2, 1), chunk_trunc_options=(None, 800, 400, 200)):
+        last_exc = None
+        for k in top_k_options:
+            for trunc in chunk_trunc_options:
+                p = embedding_obj.ask(query, top_k=k, max_chars_per_chunk=trunc)
+                try:
+                    return client.ask(p)
+                except Exception as e:
+                    last_exc = e
+                    msg = str(e).lower()
+                    # If it's clearly a context-length related error, try next smaller/truncated option.
+                    if 'context' in msg and 'length' in msg or 'exceed' in msg or 'context length' in msg or 'too long' in msg:
+                        continue
+                    # Otherwise re-raise unexpected errors immediately
+                    raise
+        # Final fallback: send a short prompt without the large context
+        try:
+            short_prompt = f"Analyze briefly: {query[:1000]}"
+            return client.ask(short_prompt)
+        except Exception:
+            if last_exc:
+                raise last_exc
+            raise
+
+    response = ask_with_retries(embedding, ai_client, query)
 
     # Also ask the LLM to produce a revised/suggested cover letter based on the
     # original cover letter (or job description if no cover letter was provided).
@@ -44,7 +71,23 @@ def process_application(payload):
             " Return only the rewritten cover letter text without commentary.\n\n"
             f"Original cover letter:\n{cover_letter_content}\n\nJob description:\n{job_description}"
         )
-        suggested = ai_client.ask(rewrite_prompt)
+        try:
+            suggested = ai_client.ask(rewrite_prompt)
+        except Exception as e:
+            msg = str(e).lower()
+            if 'context' in msg and 'length' in msg or 'exceed' in msg or 'context length' in msg:
+                # Try again with a truncated original cover letter
+                short_orig = (cover_letter_content or '')[:2000]
+                fallback_prompt = (
+                    f"Rewrite the following cover letter concisely to target '{job_title}'. Return only the rewritten text.\n\n"
+                    f"Original (truncated):\n{short_orig}\n\nJob description (truncated):\n{(job_description or '')[:2000]}"
+                )
+                try:
+                    suggested = ai_client.ask(fallback_prompt)
+                except Exception:
+                    suggested = ""
+            else:
+                suggested = ""
     except Exception:
         suggested = ""
 

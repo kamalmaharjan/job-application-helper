@@ -19,13 +19,25 @@ class Embedding:
             raise ValueError("Vector store has not been created yet.")
         return self.vectorstore.as_retriever(search_kwargs={"k": top_k})
 
-    def ask(self, query, top_k=3):
-        """Asks a question using the retriever and LLM, returns top_k most relevant docs with scores."""
+    def ask(self, query, top_k=3, max_chars_per_chunk: int = None):
+        """Asks a question using the retriever and returns a prompt string.
+
+        - `top_k` selects how many retrieved chunks to include.
+        - `max_chars_per_chunk` when set truncates each chunk to at most that many characters
+          (useful to reduce prompt size when the model's context window is limited).
+        """
         retriever = self.as_retriever(top_k=top_k)
         # Chroma retriever does not return scores by default, so use similarity_search_with_score
         results = self.vectorstore.similarity_search_with_score(query, k=top_k)
+
+        def chunk_text(doc):
+            text = doc.page_content or ""
+            if max_chars_per_chunk and max_chars_per_chunk > 0:
+                return text[:max_chars_per_chunk]
+            return text
+
         context = "\n".join([
-            f"[Relevance: {score:.2f}] {doc.page_content}" for doc, score in results
+            f"[Relevance: {score:.2f}] {chunk_text(doc)}" for doc, score in results
         ])
 
         prompt = f"""
